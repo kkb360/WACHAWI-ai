@@ -1,0 +1,225 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'thek3rsa@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Entity Validation Blueprints (verbatim bounds from firebase-blueprint.json)
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'grantedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.grantedBy is string && isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidContentItem(data) {
+      return data.keys().hasAll([
+          'type', 'title', 'subtitle', 'creator', 'category', 'city',
+          'bodyMarkdown', 'mediaUrl', 'coverUrl', 'duration',
+          'featured', 'published', 'authorUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'type', 'title', 'subtitle', 'creator', 'category', 'city',
+          'bodyMarkdown', 'mediaUrl', 'coverUrl', 'duration',
+          'featured', 'published', 'authorUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.type in [
+          'ai_movies', 'ai_shorts', 'ai_images', 'ai_music', 'ai_podcast',
+          'tabloid', 'music', 'video'
+        ] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.subtitle is string && data.subtitle.size() <= 260 &&
+        data.creator is string && data.creator.size() >= 1 && data.creator.size() <= 100 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.city is string && data.city.size() <= 50 &&
+        data.bodyMarkdown is string && data.bodyMarkdown.size() <= 20000 &&
+        data.mediaUrl is string && data.mediaUrl.size() <= 1000 &&
+        data.coverUrl is string && data.coverUrl.size() <= 1000 &&
+        data.duration is string && data.duration.size() <= 24 &&
+        data.featured is bool &&
+        data.published is bool &&
+        data.authorUid is string && isValidId(data.authorUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeetingNote(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'eventId', 'eventTitle', 'eventDate',
+          'objective', 'markdownBody', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'eventId', 'eventTitle', 'eventDate',
+          'objective', 'markdownBody', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 256 &&
+        data.eventTitle is string && data.eventTitle.size() <= 200 &&
+        data.eventDate is string && data.eventDate.size() <= 32 &&
+        data.objective is string && data.objective.size() <= 300 &&
+        data.markdownBody is string && data.markdownBody.size() <= 25000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStreamConfig(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'sourceType', 'videoSource',
+          'posterUrl', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'subtitle', 'sourceType', 'videoSource',
+          'posterUrl', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.subtitle is string && data.subtitle.size() <= 260 &&
+        data.sourceType in ['mux', 'url'] &&
+        data.videoSource is string && data.videoSource.size() >= 1 && data.videoSource.size() <= 1000 &&
+        data.posterUrl is string && data.posterUrl.size() <= 1000 &&
+        data.updatedBy is string && isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Admin Registry (strict PII & RBAC isolation)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(adminUid) && isAdmin();
+    }
+
+    // Collection 2: Tabloids, Music & Videos (Admin publish, Audience read published)
+    match /contentItems/{itemId} {
+      allow get: if isValidId(itemId) && (
+        (resource != null && existing().published == true) || isAdmin()
+      );
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(itemId) &&
+        isValidContentItem(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(itemId) &&
+        isValidContentItem(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'title', 'subtitle', 'creator', 'category', 'city',
+          'bodyMarkdown', 'mediaUrl', 'coverUrl', 'duration',
+          'featured', 'published', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(itemId) && isAdmin();
+    }
+
+    // Collection 3: Private User Meeting Prep Notes (Markdown)
+    match /users/{userId}/meetingNotes/{noteId} {
+      allow get: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        (resource == null || existing().ownerUid == request.auth.uid);
+      allow list: if isOwner(userId) &&
+        isValidId(userId) &&
+        existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        isValidMeetingNote(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        isValidMeetingNote(incoming()) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().eventId == existing().eventId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'eventTitle', 'eventDate', 'objective', 'markdownBody', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        existing().ownerUid == request.auth.uid;
+    }
+
+    // Collection 4: Featured Quickstart Stream Configuration (Public single-doc get, Admin write)
+    match /streamConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(configId) &&
+        isValidStreamConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(configId) &&
+        isValidStreamConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'sourceType', 'videoSource',
+          'posterUrl', 'updatedBy', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(configId) && isAdmin();
+    }
+  }
+}

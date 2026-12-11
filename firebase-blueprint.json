@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin user record for the Ubuntu Admin Studio.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified email address of the admin user."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who granted access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["email", "grantedBy", "createdAt"]
+    },
+    "ContentItem": {
+      "title": "ContentItem",
+      "description": "Tabloid article, music drop, or video published via the Admin Studio for Audience users.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "ai_movies",
+            "ai_shorts",
+            "ai_images",
+            "ai_music",
+            "ai_podcast",
+            "tabloid",
+            "music",
+            "video"
+          ],
+          "description": "Content slot category (AI Movies, AI Shorts, AI Images, AI Music, AI Podcast, or editorial drops)."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Headline or track/video title."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Short deck, teaser, or vibe description."
+        },
+        "creator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Author, artist, DJ, or video creator name."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Editorial beat or genre tag."
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "South African city or cultural hub."
+        },
+        "bodyMarkdown": {
+          "type": "string",
+          "maxLength": 20000,
+          "description": "Markdown article body or show notes."
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Audio stream URL or video embed/stream URL."
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Cover artwork URL or bundled asset path."
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Track duration, video length, or estimated read time."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether the drop is highlighted in the Audience spotlight."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the drop is visible to the Audience."
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who published this item."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "subtitle",
+        "creator",
+        "category",
+        "city",
+        "bodyMarkdown",
+        "mediaUrl",
+        "coverUrl",
+        "duration",
+        "featured",
+        "published",
+        "authorUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeetingPrepNoteDoc": {
+      "title": "MeetingPrepNoteDoc",
+      "description": "Private Markdown meeting preparation notes tied to a specific Google Calendar event.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the note owner."
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Original Google Calendar event ID."
+        },
+        "eventTitle": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Cached Google Calendar event summary."
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "ISO calendar date string (YYYY-MM-DD)."
+        },
+        "objective": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Single-line desired outcome for the meeting."
+        },
+        "markdownBody": {
+          "type": "string",
+          "maxLength": 25000,
+          "description": "Full Markdown-formatted meeting preparation notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of note creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last save."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "eventId",
+        "eventTitle",
+        "eventDate",
+        "objective",
+        "markdownBody",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FeaturedStreamConfig": {
+      "title": "FeaturedStreamConfig",
+      "description": "Admin-managed featured quickstart video configuration for the main WACHAWI stream player.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Display title for the featured quickstart stream."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Host, studio, or episode metadata line."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["mux", "url"],
+          "description": "Whether the video source is a Mux Playback ID or a direct video URL."
+        },
+        "videoSource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Mux Playback ID or direct HTTPS/local video URL."
+        },
+        "posterUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional poster thumbnail URL for the video player."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the verified admin who updated the featured stream."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the featured stream was last updated."
+        }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "sourceType",
+        "videoSource",
+        "posterUrl",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role directory managed strictly by verified admins."
+    },
+    "/contentItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ContentItem" },
+      "description": "Published Tabloids, Music, and Videos readable by Audience and writable exclusively by Admins."
+    },
+    "/users/{userId}/meetingNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/MeetingPrepNoteDoc" },
+      "description": "Private Markdown preparation notes scoped strictly to the authenticated owner UID."
+    },
+    "/streamConfig/{configId}": {
+      "schema": { "$ref": "#/entities/FeaturedStreamConfig" },
+      "description": "Admin-configurable featured quickstart video stream settings readable by the audience."
+    }
+  }
+}
