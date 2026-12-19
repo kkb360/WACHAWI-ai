@@ -20,15 +20,18 @@ import type {
   PlannerPreferences,
 } from './types/calendar';
 import {
-  checkIsAdminUser,
   clearAccessToken,
   emailSignIn,
   emailSignUp,
+  EMPTY_STAFF_PROFILE,
   getAccessToken,
+  getStaffAccessProfile,
   googleSignIn,
   initAuth,
   logout,
+  reloadCurrentUser,
   resetEmailPassword,
+  type StaffAccessProfile,
 } from './lib/googleAuth';
 import {
   appendPrepNotesToEvent,
@@ -49,11 +52,13 @@ import {
   DEFAULT_FEATURED_STREAM,
   deleteUserMeetingNote,
   fetchFeaturedStreamFresh,
+  fetchHeroAdvertFresh,
   fetchPublishedContentFresh,
   hasMarkdownNoteContent,
   loadUserMeetingNotes,
   saveUserMeetingNote,
   subscribeFeaturedStream,
+  subscribeHeroAdvert,
   subscribePublishedContent,
 } from './lib/firestoreContent';
 import { TopBar, type WorkspaceTab } from './components/TopBar';
@@ -62,6 +67,7 @@ import { ScheduleTimeline } from './components/ScheduleTimeline';
 import { FocusSuggestionsPanel } from './components/FocusSuggestionsPanel';
 import { MeetingPrepDrawer } from './components/MeetingPrepDrawer';
 import { CultureHub } from './components/CultureHub';
+import { CommunityHub } from './components/CommunityHub';
 import { WachawiStreamStage } from './components/WachawiStreamStage';
 import { WachawiSplashPage } from './components/WachawiSplashPage';
 import { UbuntuAdminStudio } from './components/UbuntuAdminStudio';
@@ -94,8 +100,10 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [staffProfile, setStaffProfile] =
+    useState<StaffAccessProfile>(EMPTY_STAFF_PROFILE);
   const [isCheckingAdmin, setIsCheckingAdmin] = useState(false);
+  const isAdmin = staffProfile.isStaff;
 
   // Calendar & planner state
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
@@ -129,6 +137,7 @@ export default function App() {
   const [featuredStream, setFeaturedStream] = useState<FeaturedStreamConfig>(
     DEFAULT_FEATURED_STREAM
   );
+  const [heroAdvert, setHeroAdvert] = useState<FeaturedStreamConfig | null>(null);
 
   // Logo-triggered page & content refresh state
   const [pageRefreshKey, setPageRefreshKey] = useState(0);
@@ -182,25 +191,31 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Verify admin role whenever user changes
-  useEffect(() => {
-    let active = true;
-    if (!user) {
-      setIsAdmin(false);
+  // Verify Admin & Developer role profile whenever user changes
+  const refreshStaffProfile = useCallback(async (targetUser: User | null) => {
+    if (!targetUser) {
+      setStaffProfile(EMPTY_STAFF_PROFILE);
       setIsCheckingAdmin(false);
       return;
     }
     setIsCheckingAdmin(true);
-    void checkIsAdminUser(user).then((result) => {
-      if (active) {
-        setIsAdmin(result);
-        setIsCheckingAdmin(false);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [user]);
+    try {
+      const profile = await getStaffAccessProfile(targetUser);
+      setStaffProfile(profile);
+    } finally {
+      setIsCheckingAdmin(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStaffProfile(user);
+  }, [user, refreshStaffProfile]);
+
+  const handleRefreshStaffAccess = useCallback(async () => {
+    const reloaded = await reloadCurrentUser();
+    setUser(reloaded);
+    await refreshStaffProfile(reloaded);
+  }, [refreshStaffProfile]);
 
   // Subscribe to published Audience Culture Hub drops (Tabloids, Music, Videos)
   useEffect(() => {
@@ -225,6 +240,15 @@ export default function App() {
       () => {
         setFeaturedStream(DEFAULT_FEATURED_STREAM);
       }
+    );
+    return unsub;
+  }, []);
+
+  // Subscribe to backend-managed "What's Hot Now" hero advert video
+  useEffect(() => {
+    const unsub = subscribeHeroAdvert(
+      (config) => setHeroAdvert(config),
+      () => setHeroAdvert(null)
     );
     return unsub;
   }, []);
@@ -302,6 +326,9 @@ export default function App() {
         }),
         fetchFeaturedStreamFresh().then((config) => {
           setFeaturedStream(config);
+        }),
+        fetchHeroAdvertFresh().then((config) => {
+          setHeroAdvert(config);
         }),
       ];
 
@@ -624,15 +651,20 @@ export default function App() {
     }
   };
 
-  // Hidden Admin Page (Authentic Ubuntu Linux Desktop & Terminal Studio)
+  // Hidden Admin & Developer Page (Authentic Ubuntu Linux Desktop & Terminal Studio)
   if (appMode === 'admin') {
     return (
       <UbuntuAdminStudio
         user={user}
+        staffProfile={staffProfile}
         isAdmin={isAdmin}
         isCheckingAdmin={isCheckingAdmin}
         isSigningIn={isSigningIn}
         onSignIn={handleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onForgotPassword={handleForgotPassword}
+        onRefreshAccess={handleRefreshStaffAccess}
         onExitToAudience={() => setAppMode('audience')}
       />
     );
@@ -692,6 +724,7 @@ export default function App() {
         >
           <WachawiStreamStage
             featuredStream={featuredStream}
+            heroAdvert={heroAdvert}
             allItems={audienceCultureItems}
             isLoadingContent={isLoadingCulture}
             isAdmin={isAdmin}
@@ -708,6 +741,16 @@ export default function App() {
           <CultureHub
             items={audienceCultureItems}
             isLoading={isLoadingCulture}
+          />
+        </main>
+      ) : activeTab === 'community' ? (
+        <main className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
+          <CommunityHub
+            user={user}
+            isStaff={isAdmin}
+            onOpenSplash={() => setShowSplash(true)}
+            onRefreshAccess={handleRefreshStaffAccess}
+            onToast={showToast}
           />
         </main>
       ) : showCalendarAuthGate ? (

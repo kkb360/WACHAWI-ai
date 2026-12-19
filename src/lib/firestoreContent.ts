@@ -22,7 +22,12 @@ import type {
   MarkdownMeetingNote,
   StreamSourceType,
 } from '../types/calendar';
-import { db, handleFirestoreError, OperationType } from './googleAuth';
+import {
+  type AdminRole,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from './googleAuth';
 
 // Verbatim schema limits synchronized with firebase-blueprint.json
 export const SCHEMA_LIMITS = {
@@ -503,10 +508,15 @@ export function hasMarkdownNoteContent(
 // ==========================================
 
 export const FEATURED_STREAM_DOC_ID = 'featured';
+export const HERO_ADVERT_DOC_ID = 'heroAdvert';
+
+export function normalizeKeyboardKowboyzLabel(text: string): string {
+  return text.replace(/hosted by sanele/gi, 'The Keyboard Kowboyz');
+}
 
 export const DEFAULT_FEATURED_STREAM: FeaturedStreamConfig = {
-  title: 'WACHAWI Original — Getting Started with Sanele',
-  subtitle: 'Hosted by Sanele · Johannesburg Studio',
+  title: 'WACHAWI Original — The Keyboard Kowboyz',
+  subtitle: 'The Keyboard Kowboyz · Johannesburg Studio',
   sourceType: 'mux',
   videoSource: 'jwmIE4m9De02B8TLpBHxOHX7ywGnjWxYQxork1Jn5ffE',
   posterUrl: '',
@@ -550,7 +560,7 @@ export function subscribeFeaturedStream(
       }
       onData({
         title: String(data.title ?? DEFAULT_FEATURED_STREAM.title),
-        subtitle: String(data.subtitle ?? ''),
+        subtitle: normalizeKeyboardKowboyzLabel(String(data.subtitle ?? '')),
         sourceType,
         videoSource,
         posterUrl: String(data.posterUrl ?? ''),
@@ -588,7 +598,7 @@ export async function fetchFeaturedStreamFresh(): Promise<FeaturedStreamConfig> 
   }
   return {
     title: String(data.title ?? DEFAULT_FEATURED_STREAM.title),
-    subtitle: String(data.subtitle ?? ''),
+    subtitle: normalizeKeyboardKowboyzLabel(String(data.subtitle ?? '')),
     sourceType,
     videoSource,
     posterUrl: String(data.posterUrl ?? ''),
@@ -644,6 +654,221 @@ export async function resetFeaturedStreamConfig(): Promise<void> {
   const path = `streamConfig/${FEATURED_STREAM_DOC_ID}`;
   try {
     await deleteDoc(doc(db, 'streamConfig', FEATURED_STREAM_DOC_ID));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// HERO "WHAT'S HOT NOW" VIDEO ADVERT CONFIG
+// ==========================================
+
+export function subscribeHeroAdvert(
+  onData: (config: FeaturedStreamConfig | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = `streamConfig/${HERO_ADVERT_DOC_ID}`;
+  const docRef = doc(db, 'streamConfig', HERO_ADVERT_DOC_ID);
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const videoSource = String(data.videoSource ?? '').trim();
+      if (!videoSource) {
+        onData(null);
+        return;
+      }
+      onData({
+        title: String(data.title ?? "What's Hot Now"),
+        subtitle: String(data.subtitle ?? ''),
+        sourceType: data.sourceType === 'mux' ? 'mux' : 'url',
+        videoSource,
+        posterUrl: String(data.posterUrl ?? ''),
+        updatedBy: String(data.updatedBy ?? ''),
+        updatedAt: data.updatedAt,
+        isCustomOverride: true,
+      });
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
+    }
+  );
+}
+
+export async function fetchHeroAdvertFresh(): Promise<FeaturedStreamConfig | null> {
+  const docRef = doc(db, 'streamConfig', HERO_ADVERT_DOC_ID);
+  let snap;
+  try {
+    snap = await getDocFromServer(docRef);
+  } catch {
+    snap = await getDoc(docRef);
+  }
+  if (!snap.exists()) return null;
+  const data = snap.data() as Record<string, unknown>;
+  const videoSource = String(data.videoSource ?? '').trim();
+  if (!videoSource) return null;
+  return {
+    title: String(data.title ?? "What's Hot Now"),
+    subtitle: String(data.subtitle ?? ''),
+    sourceType: data.sourceType === 'mux' ? 'mux' : 'url',
+    videoSource,
+    posterUrl: String(data.posterUrl ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    updatedAt: data.updatedAt,
+    isCustomOverride: true,
+  };
+}
+
+export async function saveHeroAdvertConfig(
+  input: SaveFeaturedStreamInput,
+  adminUid: string
+): Promise<void> {
+  const path = `streamConfig/${HERO_ADVERT_DOC_ID}`;
+  const title = trimToMax(input.title || "What's Hot Now", SCHEMA_LIMITS.TITLE_MAX);
+  const subtitle = trimToMax(input.subtitle, SCHEMA_LIMITS.SUBTITLE_MAX);
+  const videoSource = trimToMax(input.videoSource, SCHEMA_LIMITS.MEDIA_URL_MAX);
+  const posterUrl = trimToMax(input.posterUrl, SCHEMA_LIMITS.COVER_URL_MAX);
+  const sourceType: StreamSourceType =
+    input.sourceType === 'mux' ? 'mux' : 'url';
+
+  if (title.length < SCHEMA_LIMITS.TITLE_MIN) {
+    throw new Error('Advert title must be at least 2 characters.');
+  }
+  if (!videoSource) {
+    throw new Error('Provide a direct video URL (.mp4 / .webm) or Mux Playback ID.');
+  }
+
+  try {
+    await setDoc(doc(db, 'streamConfig', HERO_ADVERT_DOC_ID), {
+      title,
+      subtitle,
+      sourceType,
+      videoSource,
+      posterUrl,
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetHeroAdvertConfig(): Promise<void> {
+  const path = `streamConfig/${HERO_ADVERT_DOC_ID}`;
+  try {
+    await deleteDoc(doc(db, 'streamConfig', HERO_ADVERT_DOC_ID));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// ADMIN & DEVELOPER STAFF REGISTRY (/admins)
+// ==========================================
+
+export interface StaffMemberRecord {
+  uid: string;
+  email: string;
+  role: AdminRole;
+  grantedBy: string;
+  createdAtLabel: string;
+}
+
+const VALID_DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function subscribeStaffDirectory(
+  onData: (members: StaffMemberRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'admins';
+  const q = query(collection(db, path), limit(50));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const members = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const rawRole = String(data.role ?? 'admin');
+        const role: AdminRole =
+          rawRole === 'admin_developer' ||
+          rawRole === 'admin' ||
+          rawRole === 'developer'
+            ? rawRole
+            : 'admin';
+        return {
+          uid: d.id,
+          email: String(data.email ?? ''),
+          role,
+          grantedBy: String(data.grantedBy ?? ''),
+          createdAtLabel: formatTimestampLabel(data.createdAt),
+        };
+      });
+      onData(members);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    }
+  );
+}
+
+export async function grantStaffMember(params: {
+  uid: string;
+  email: string;
+  role: AdminRole;
+  grantedByUid: string;
+}): Promise<void> {
+  const uid = params.uid.trim();
+  const email = params.email.trim().toLowerCase().slice(0, 254);
+  if (!VALID_DOC_ID_REGEX.test(uid)) {
+    throw new Error(
+      'Firebase UID must be 1–128 alphanumeric, underscore, or hyphen characters.'
+    );
+  }
+  if (email.length < 3 || !email.includes('@')) {
+    throw new Error('Provide a valid email address (3–254 characters).');
+  }
+  const path = `admins/${uid}`;
+  try {
+    await setDoc(doc(db, 'admins', uid), {
+      email,
+      role: params.role,
+      grantedBy: params.grantedByUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStaffMemberRole(
+  uid: string,
+  role: AdminRole
+): Promise<void> {
+  const path = `admins/${uid}`;
+  try {
+    await updateDoc(doc(db, 'admins', uid), { role });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeStaffMember(uid: string): Promise<void> {
+  const path = `admins/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'admins', uid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

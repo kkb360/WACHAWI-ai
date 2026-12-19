@@ -32,22 +32,37 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isBootstrapAdmin() {
+    function isHttpsUrl(url) {
+      return url is string && url.matches('^https://.+');
+    }
+
+    // Primary Admin & Developer account (thek3rsa@gmail.com)
+    function isBootstrapAdminDeveloper() {
       return isVerifiedUser() && request.auth.token.email == 'thek3rsa@gmail.com';
     }
 
     function isAdmin() {
-      return isBootstrapAdmin() || (
+      return isBootstrapAdminDeveloper() || (
         isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin_developer', 'admin']
+      );
+    }
+
+    function isStaff() {
+      return isBootstrapAdminDeveloper() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin_developer', 'admin', 'developer']
       );
     }
 
     // Entity Validation Blueprints (verbatim bounds from firebase-blueprint.json)
     function isValidAdminRecord(data) {
-      return data.keys().hasAll(['email', 'grantedBy', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'grantedBy', 'createdAt']) &&
+      return data.keys().hasAll(['email', 'role', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'grantedBy', 'createdAt']) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['admin_developer', 'admin', 'developer'] &&
         data.grantedBy is string && isValidId(data.grantedBy) &&
         data.createdAt is timestamp;
     }
@@ -120,7 +135,109 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Collection 1: Admin Registry (strict PII & RBAC isolation)
+    function isValidUserUpload(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerName', 'fileName', 'mimeType', 'sizeBytes',
+          'storagePath', 'downloadUrl', 'category', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'ownerName', 'fileName', 'mimeType', 'sizeBytes',
+          'storagePath', 'downloadUrl', 'category', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 104857600 &&
+        data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500 &&
+        data.storagePath.matches('^uploads/' + data.ownerUid + '/.+') &&
+        data.downloadUrl is string && data.downloadUrl.size() >= 8 && data.downloadUrl.size() <= 1500 &&
+        isHttpsUrl(data.downloadUrl) &&
+        data.category in ['video', 'audio', 'image', 'document'] &&
+        data.visibility in ['public', 'private'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatRoom(data) {
+      return data.keys().hasAll(['name', 'topic', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'topic', 'createdBy', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.topic is string && data.topic.size() <= 200 &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'roomId', 'senderUid', 'senderName', 'senderPhotoUrl', 'text',
+          'attachmentUrl', 'attachmentName', 'attachmentType', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'senderUid', 'senderName', 'senderPhotoUrl', 'text',
+          'attachmentUrl', 'attachmentName', 'attachmentType', 'createdAt'
+        ]) &&
+        data.roomId is string && isValidId(data.roomId) &&
+        data.senderUid is string && isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 1500 &&
+        (data.senderPhotoUrl == '' || isHttpsUrl(data.senderPhotoUrl)) &&
+        data.text is string && data.text.size() <= 2000 &&
+        data.attachmentUrl is string && data.attachmentUrl.size() <= 1500 &&
+        (data.attachmentUrl == '' || isHttpsUrl(data.attachmentUrl)) &&
+        data.attachmentName is string && data.attachmentName.size() <= 180 &&
+        data.attachmentType is string && data.attachmentType.size() <= 120 &&
+        (data.text.size() > 0 || data.attachmentUrl.size() > 0) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'photoUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'photoUrl', 'updatedAt']) &&
+        data.uid is string && isValidId(data.uid) &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+        data.photoUrl is string && data.photoUrl.size() <= 1500 &&
+        (data.photoUrl == '' || isHttpsUrl(data.photoUrl)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVideoRoom(data) {
+      return data.keys().hasAll([
+          'roomName', 'hostUid', 'hostName', 'guestUid', 'guestName',
+          'status', 'offerSdp', 'offerType', 'answerSdp', 'answerType',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomName', 'hostUid', 'hostName', 'guestUid', 'guestName',
+          'status', 'offerSdp', 'offerType', 'answerSdp', 'answerType',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 80 &&
+        data.hostUid is string && isValidId(data.hostUid) &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 100 &&
+        data.guestUid is string && data.guestUid.size() <= 128 &&
+        (data.guestUid == '' || isValidId(data.guestUid)) &&
+        data.guestName is string && data.guestName.size() <= 100 &&
+        data.status in ['waiting', 'active', 'ended'] &&
+        data.offerSdp is string && data.offerSdp.size() <= 25000 &&
+        data.offerType in ['', 'offer'] &&
+        data.answerSdp is string && data.answerSdp.size() <= 25000 &&
+        data.answerType in ['', 'answer'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasAll(['candidate', 'sdpMid', 'sdpMLineIndex', 'senderUid', 'createdAt']) &&
+        data.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'senderUid', 'createdAt']) &&
+        data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2000 &&
+        data.sdpMid is string && data.sdpMid.size() <= 64 &&
+        data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32 &&
+        data.senderUid is string && isValidId(data.senderUid) &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection 1: Admin & Developer Registry (strict PII & RBAC isolation)
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isVerifiedUser() && isAdmin();
@@ -130,23 +247,30 @@ service cloud.firestore {
         incoming().grantedBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         isAdmin();
-      allow update: if false;
+      allow update: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().grantedBy == existing().grantedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role']) &&
+        isAdmin();
       allow delete: if isVerifiedUser() && isValidId(adminUid) && isAdmin();
     }
 
-    // Collection 2: Tabloids, Music & Videos (Admin publish, Audience read published)
+    // Collection 2: AI Media Slots, Tabloids, Music & Videos (Admin & Developer publish, Audience read published)
     match /contentItems/{itemId} {
       allow get: if isValidId(itemId) && (
-        (resource != null && existing().published == true) || isAdmin()
+        (resource != null && existing().published == true) || isStaff()
       );
-      allow list: if existing().published == true || isAdmin();
+      allow list: if existing().published == true || isStaff();
       allow create: if isVerifiedUser() &&
         isValidId(itemId) &&
         isValidContentItem(incoming()) &&
         incoming().authorUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        isStaff();
       allow update: if isVerifiedUser() &&
         isValidId(itemId) &&
         isValidContentItem(incoming()) &&
@@ -158,8 +282,8 @@ service cloud.firestore {
           'bodyMarkdown', 'mediaUrl', 'coverUrl', 'duration',
           'featured', 'published', 'updatedAt'
         ]) &&
-        isAdmin();
-      allow delete: if isVerifiedUser() && isValidId(itemId) && isAdmin();
+        isStaff();
+      allow delete: if isVerifiedUser() && isValidId(itemId) && isStaff();
     }
 
     // Collection 3: Private User Meeting Prep Notes (Markdown)
@@ -199,7 +323,7 @@ service cloud.firestore {
         existing().ownerUid == request.auth.uid;
     }
 
-    // Collection 4: Featured Quickstart Stream Configuration (Public single-doc get, Admin write)
+    // Collection 4: Featured Quickstart Stream Configuration (Public single-doc get, Admin & Developer write)
     match /streamConfig/{configId} {
       allow get: if isValidId(configId);
       allow list: if false;
@@ -208,7 +332,7 @@ service cloud.firestore {
         isValidStreamConfig(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        isStaff();
       allow update: if isVerifiedUser() &&
         isValidId(configId) &&
         isValidStreamConfig(incoming()) &&
@@ -218,8 +342,184 @@ service cloud.firestore {
           'title', 'subtitle', 'sourceType', 'videoSource',
           'posterUrl', 'updatedBy', 'updatedAt'
         ]) &&
-        isAdmin();
-      allow delete: if isVerifiedUser() && isValidId(configId) && isAdmin();
+        isStaff();
+      allow delete: if isVerifiedUser() && isValidId(configId) && isStaff();
+    }
+
+    // Collection 5: Multi-File User Uploads (metadata pointing to Firebase Storage)
+    match /userUploads/{uploadId} {
+      allow get: if isValidId(uploadId) && (
+        (resource != null && existing().visibility == 'public') ||
+        (isSignedIn() && resource != null && existing().ownerUid == request.auth.uid) ||
+        isStaff()
+      );
+      allow list: if existing().visibility == 'public' ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(uploadId) &&
+        isValidUserUpload(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(uploadId) &&
+        isValidUserUpload(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().fileName == existing().fileName &&
+        incoming().mimeType == existing().mimeType &&
+        incoming().sizeBytes == existing().sizeBytes &&
+        incoming().storagePath == existing().storagePath &&
+        incoming().downloadUrl == existing().downloadUrl &&
+        incoming().category == existing().category &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt']) &&
+        (existing().ownerUid == request.auth.uid || isStaff());
+      allow delete: if isVerifiedUser() &&
+        isValidId(uploadId) &&
+        (existing().ownerUid == request.auth.uid || isStaff());
+    }
+
+    // Collection 6: Real-Time Text Chat Rooms & Messages
+    match /chatRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && existing().name is string;
+      allow create: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        isValidChatRoom(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(roomId) && isStaff();
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId);
+        allow list: if isSignedIn() && existing().roomId == roomId;
+        allow create: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().roomId == roomId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(messageId) &&
+          (existing().senderUid == request.auth.uid || isStaff());
+      }
+    }
+
+    // Collection 7: Real-Time WebRTC Video Chat Rooms & ICE Signaling
+    match /videoRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && existing().status in ['waiting', 'active', 'ended'];
+      allow create: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        isValidVideoRoom(incoming()) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().guestUid == '' &&
+        incoming().status == 'waiting' &&
+        incoming().answerSdp == '' &&
+        incoming().answerType == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        isValidVideoRoom(incoming()) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().hostName == existing().hostName &&
+        incoming().roomName == existing().roomName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isStaff() ||
+          // Action 1: Host updates offer while room is not ended
+          (existing().status != 'ended' &&
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['offerSdp', 'offerType', 'updatedAt'])) ||
+          // Action 2: Guest joins waiting room and posts SDP answer
+          (existing().status == 'waiting' &&
+            existing().hostUid != request.auth.uid &&
+            incoming().guestUid == request.auth.uid &&
+            incoming().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestName', 'answerSdp', 'answerType', 'status', 'updatedAt'])) ||
+          // Action 3: Host or Guest ends active/waiting call
+          (existing().status != 'ended' &&
+            (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid) &&
+            incoming().status == 'ended' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        (existing().hostUid == request.auth.uid || isStaff());
+
+      match /offerCandidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(candidateId) &&
+          (get(/databases/$(database)/documents/videoRooms/$(roomId)).data.hostUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.guestUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.status == 'waiting');
+        allow list: if isSignedIn() &&
+          (get(/databases/$(database)/documents/videoRooms/$(roomId)).data.hostUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.guestUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.status == 'waiting');
+        allow create: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(candidateId) &&
+          isValidIceCandidate(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          get(/databases/$(database)/documents/videoRooms/$(roomId)).data.hostUid == request.auth.uid &&
+          get(/databases/$(database)/documents/videoRooms/$(roomId)).data.status != 'ended';
+        allow update: if false;
+        allow delete: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(candidateId) &&
+          (existing().senderUid == request.auth.uid || isStaff());
+      }
+
+      match /answerCandidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(candidateId) &&
+          (get(/databases/$(database)/documents/videoRooms/$(roomId)).data.hostUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.guestUid == request.auth.uid);
+        allow list: if isSignedIn() &&
+          (get(/databases/$(database)/documents/videoRooms/$(roomId)).data.hostUid == request.auth.uid ||
+           get(/databases/$(database)/documents/videoRooms/$(roomId)).data.guestUid == request.auth.uid);
+        allow create: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(candidateId) &&
+          isValidIceCandidate(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          get(/databases/$(database)/documents/videoRooms/$(roomId)).data.guestUid == request.auth.uid &&
+          get(/databases/$(database)/documents/videoRooms/$(roomId)).data.status != 'ended';
+        allow update: if false;
+        allow delete: if isVerifiedUser() &&
+          isValidId(roomId) &&
+          isValidId(candidateId) &&
+          (existing().senderUid == request.auth.uid || isStaff());
+      }
+    }
+
+    // Collection 8: Public Non-PII Community Profiles (username + avatar URL only, zero PII)
+    match /userProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && existing().uid is string && existing().username is string;
+      allow create: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'photoUrl', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isStaff());
     }
   }
 }

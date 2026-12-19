@@ -2,14 +2,20 @@
   "entities": {
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Authorized admin user record for the Ubuntu Admin Studio.",
+      "description": "Authorized Admin and/or Developer role record for the Ubuntu Admin & Developer Studio.",
       "type": "object",
       "properties": {
         "email": {
           "type": "string",
           "format": "email",
+          "minLength": 3,
           "maxLength": 254,
-          "description": "Verified email address of the admin user."
+          "description": "Verified email address of the Admin or Developer user."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin_developer", "admin", "developer"],
+          "description": "Assigned role granting Admin, Developer, or combined Admin & Developer access."
         },
         "grantedBy": {
           "type": "string",
@@ -20,10 +26,10 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when admin access was granted."
+          "description": "Server timestamp when staff access was granted."
         }
       },
-      "required": ["email", "grantedBy", "createdAt"]
+      "required": ["email", "role", "grantedBy", "createdAt"]
     },
     "ContentItem": {
       "title": "ContentItem",
@@ -247,6 +253,330 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "UserUpload": {
+      "title": "UserUpload",
+      "description": "Metadata for a user-uploaded file stored in Firebase Storage (images, videos, audio, documents).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the uploader."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the uploader."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "description": "Original sanitized file name."
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Validated MIME type."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes (1 to 104857600)."
+        },
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Firebase Storage object path."
+        },
+        "downloadUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1500,
+          "description": "HTTPS download URL returned by Firebase Storage."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["video", "audio", "image", "document"],
+          "description": "High-level file category."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Whether the file is visible to the community or private to the owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of upload."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "storagePath",
+        "downloadUrl",
+        "category",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Real-time text chat room.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Display name of the chat room."
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Short topic description."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the creator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        }
+      },
+      "required": ["name", "topic", "createdBy", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message inside a chat room, with optional uploaded file attachment.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent chat room ID."
+        },
+        "senderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the sender."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name or username of the sender."
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Optional HTTPS avatar URL of the sender."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Message text content."
+        },
+        "attachmentUrl": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Optional HTTPS URL to an attached file."
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Optional display filename of the attached file."
+        },
+        "attachmentType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional MIME type or category of the attachment."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": [
+        "roomId",
+        "senderUid",
+        "senderName",
+        "senderPhotoUrl",
+        "text",
+        "attachmentUrl",
+        "attachmentName",
+        "attachmentType",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public non-PII community profile containing username and profile picture URL (no email or phone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Public display username."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Optional HTTPS URL to the user profile picture."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "username", "photoUrl", "updatedAt"]
+    },
+    "VideoRoom": {
+      "title": "VideoRoom",
+      "description": "WebRTC peer-to-peer video chat room signaling state.",
+      "type": "object",
+      "properties": {
+        "roomName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Room title."
+        },
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the host."
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the joining guest, or empty while waiting."
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name of the joining guest."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "ended"],
+          "description": "Current call state."
+        },
+        "offerSdp": {
+          "type": "string",
+          "maxLength": 25000,
+          "description": "WebRTC SDP offer string."
+        },
+        "offerType": {
+          "type": "string",
+          "enum": ["", "offer"],
+          "description": "WebRTC offer SDP type."
+        },
+        "answerSdp": {
+          "type": "string",
+          "maxLength": 25000,
+          "description": "WebRTC SDP answer string."
+        },
+        "answerType": {
+          "type": "string",
+          "enum": ["", "answer"],
+          "description": "WebRTC answer SDP type."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "roomName",
+        "hostUid",
+        "hostName",
+        "guestUid",
+        "guestName",
+        "status",
+        "offerSdp",
+        "offerType",
+        "answerSdp",
+        "answerType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "Serialized WebRTC ICE candidate for call negotiation.",
+      "type": "object",
+      "properties": {
+        "candidate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "ICE candidate string."
+        },
+        "sdpMid": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "SDP media stream identification tag."
+        },
+        "sdpMLineIndex": {
+          "type": "integer",
+          "description": "SDP m-line index."
+        },
+        "senderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the peer that produced this candidate."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp."
+        }
+      },
+      "required": ["candidate", "sdpMid", "sdpMLineIndex", "senderUid", "createdAt"]
     }
   },
   "firestore": {
@@ -265,6 +595,34 @@
     "/streamConfig/{configId}": {
       "schema": { "$ref": "#/entities/FeaturedStreamConfig" },
       "description": "Admin-configurable featured quickstart video stream settings readable by the audience."
+    },
+    "/userUploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/UserUpload" },
+      "description": "Uploaded file metadata referencing Firebase Storage objects."
+    },
+    "/chatRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Real-time community text chat rooms."
+    },
+    "/chatRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time text and attachment messages within a chat room."
+    },
+    "/videoRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VideoRoom" },
+      "description": "WebRTC peer-to-peer video chat rooms and SDP signaling."
+    },
+    "/videoRooms/{roomId}/offerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Host ICE candidates for a video room."
+    },
+    "/videoRooms/{roomId}/answerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Guest ICE candidates for a video room."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public non-PII community profiles storing username and avatar URL."
     }
   }
 }

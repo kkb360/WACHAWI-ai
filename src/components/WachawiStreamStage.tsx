@@ -17,8 +17,8 @@ import {
   Play,
   Plus,
   Search,
-  Terminal,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -41,7 +41,7 @@ export const WACHAWI_CUE_POINTS: CuePoint[] = [
   {
     time: 0,
     value:
-      "Hey everyone, I'm Sanele with WACHAWI, and today we are going to get started with Mux Player.",
+      "Hey everyone, we're The Keyboard Kowboyz with WACHAWI, and today we are going to get started with Mux Player.",
   },
   {
     time: 6.320666666666667,
@@ -144,6 +144,7 @@ interface ActiveTheaterStream {
 
 interface WachawiStreamStageProps {
   featuredStream: FeaturedStreamConfig;
+  heroAdvert?: FeaturedStreamConfig | null;
   allItems: ContentItem[];
   isLoadingContent: boolean;
   isAdmin: boolean;
@@ -195,10 +196,9 @@ const SLOT_ACCENT_MAP: Record<
 
 export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
   featuredStream,
+  heroAdvert = null,
   allItems,
   isLoadingContent,
-  isAdmin,
-  onOpenAdminConsole,
 }) => {
   const playerRef = useRef<MuxPlayerElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -206,6 +206,7 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
   const [slotFilter, setSlotFilter] = useState<SlotFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isTheaterOpen, setIsTheaterOpen] = useState(false);
+  const [isAdvertMuted, setIsAdvertMuted] = useState(true);
   const [activeTheaterStream, setActiveTheaterStream] =
     useState<ActiveTheaterStream | null>(null);
   const [activeImageItem, setActiveImageItem] = useState<ContentItem | null>(
@@ -634,14 +635,54 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
           aria-label="Featured WACHAWI stream"
           className="relative w-full min-h-[400px] lg:min-h-[460px] rounded-2xl overflow-hidden border border-white/10 bg-[#0A0C18] flex items-center shadow-[0_24px_64px_rgba(0,0,0,0.55)]"
         >
-          {/* Reference Rooftop Twilight Backdrop — cropped vertically & masked left so zero baked-in mockup text/rows appear */}
+          {/* Hero Backdrop: Developer "What's Hot Now" Video Advert OR Animated Looping Characters */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
-            <img
-              src="/assets/aistudio/Gemini_Generated_Image_quvoifquvoifquvo_b83398a1.jpeg"
-              alt="Two friends on a twilight rooftop watching a holographic stream under neon lights and sakura blossoms"
-              referrerPolicy="no-referrer"
-              className="absolute right-0 -top-[19%] w-full h-[178%] max-w-none object-cover object-[78%_20%]"
-            />
+            {heroAdvert?.videoSource ? (
+              heroAdvert.sourceType === 'mux' ? (
+                <div className="w-full h-full scale-[1.08] opacity-90">
+                  <MuxPlayer
+                    key={heroAdvert.videoSource}
+                    playbackId={heroAdvert.videoSource}
+                    streamType="on-demand"
+                    autoPlay="muted"
+                    loop
+                    muted={isAdvertMuted}
+                    poster={heroAdvert.posterUrl || undefined}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      display: 'block',
+                      objectFit: 'cover',
+                    }}
+                  />
+                </div>
+              ) : (
+                <video
+                  key={heroAdvert.videoSource}
+                  src={heroAdvert.videoSource}
+                  poster={heroAdvert.posterUrl || undefined}
+                  autoPlay
+                  loop
+                  muted={isAdvertMuted}
+                  playsInline
+                  className="w-full h-full object-cover opacity-90"
+                />
+              )
+            ) : (
+              <>
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_quvoifquvoifquvo_b83398a1.jpeg"
+                  alt="Two friends on a twilight rooftop watching a holographic stream under neon lights and sakura blossoms"
+                  referrerPolicy="no-referrer"
+                  className="hero-character-loop absolute right-0 -top-[19%] w-full h-[178%] max-w-none object-cover object-[78%_20%]"
+                />
+                {/* Subtle animated neon ambient sheen sweeping across the rooftop scene */}
+                <div
+                  aria-hidden="true"
+                  className="hero-neon-sweep absolute inset-0 bg-[radial-gradient(circle_at_72%_42%,rgba(56,242,255,0.22),transparent_42%),radial-gradient(circle_at_84%_58%,rgba(255,77,166,0.2),transparent_40%)] mix-blend-screen"
+                />
+              </>
+            )}
             {/* Clean midnight indigo scrim masking the left region where live hero typography sits */}
             <div
               aria-hidden="true"
@@ -657,15 +698,39 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
             />
           </div>
 
+          {heroAdvert?.videoSource && (
+            <button
+              type="button"
+              onClick={() => setIsAdvertMuted((v) => !v)}
+              aria-label={isAdvertMuted ? 'Unmute advert video' : 'Mute advert video'}
+              title={isAdvertMuted ? 'Unmute advert' : 'Mute advert'}
+              className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0B0D19]/80 hover:bg-[#0B0D19] border border-white/20 text-xs font-medium text-white backdrop-blur-md cursor-pointer"
+            >
+              {isAdvertMuted ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5 text-[#FF4DA6]" />
+                  <span>Unmute</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5 text-[#38F2FF]" />
+                  <span>Sound On</span>
+                </>
+              )}
+            </button>
+          )}
+
           {/* Live Dynamic Hero Content */}
           <div className="relative z-10 w-full px-6 sm:px-10 lg:px-12 py-10 lg:py-14">
             <div className="max-w-lg space-y-5">
               <div className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-[#38F2FF]">
-                <Flame className="w-4 h-4 text-[#38F2FF]" />
+                <Flame className="w-4 h-4 text-[#FF4DA6]" />
                 <span>
-                  {featuredStream.isCustomOverride
-                    ? 'FEATURED STREAM · ADMIN PICK'
-                    : 'FEATURED STREAM · WACHAWI ORIGINALS'}
+                  {heroAdvert?.videoSource
+                    ? `WHAT'S HOT NOW · ${heroAdvert.title.toUpperCase()}`
+                    : featuredStream.isCustomOverride
+                      ? 'FEATURED STREAM · THE KEYBOARD KOWBOYZ'
+                      : 'FEATURED STREAM · WACHAWI ORIGINALS'}
                 </span>
               </div>
 
@@ -673,18 +738,35 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
                 className="font-display text-3xl sm:text-4xl lg:text-[46px] font-extrabold tracking-tight leading-[1.08] bg-gradient-to-r from-[#38F2FF] via-[#D8B4FE] to-[#FF4DA6] bg-clip-text text-transparent drop-shadow-[0_0_28px_rgba(56,242,255,0.25)]"
                 style={{ textWrap: 'balance' }}
               >
-                {featuredStream.title}
+                {heroAdvert?.videoSource ? heroAdvert.title : featuredStream.title}
               </h1>
 
               <p className="text-sm sm:text-base text-zinc-200 leading-relaxed max-w-md">
-                {featuredStream.subtitle ||
-                  'Stream original AI Movies, AI Shorts, AI Images, AI Music, and AI Podcasts curated by the WACHAWI team.'}
+                {heroAdvert?.videoSource
+                  ? heroAdvert.subtitle || "Now trending on WACHAWI — stream what's hot right now."
+                  : featuredStream.subtitle ||
+                    'The Keyboard Kowboyz · Johannesburg Studio'}
               </p>
 
               <div className="flex flex-wrap items-center gap-3.5 pt-2">
                 <button
                   type="button"
-                  onClick={handleWatchFeatured}
+                  onClick={() => {
+                    if (heroAdvert?.videoSource) {
+                      setActiveTheaterStream({
+                        id: 'hero-advert',
+                        sourceType: heroAdvert.sourceType,
+                        videoSource: heroAdvert.videoSource,
+                        title: heroAdvert.title,
+                        subtitle: heroAdvert.subtitle,
+                        slotLabel: "WHAT'S HOT NOW",
+                        posterUrl: heroAdvert.posterUrl,
+                      });
+                      setIsTheaterOpen(true);
+                    } else {
+                      handleWatchFeatured();
+                    }
+                  }}
                   className="inline-flex items-center justify-center gap-2.5 h-11 px-6 rounded-lg font-display text-xs sm:text-sm font-bold tracking-wider text-white bg-gradient-to-r from-[#FF3B9A] via-[#A855F7] to-[#2CE6FF] hover:brightness-110 shadow-[0_0_28px_rgba(255,59,154,0.45)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
@@ -856,17 +938,6 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
                       {slot.description}
                     </p>
                   </div>
-
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={onOpenAdminConsole}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-[#181B30] hover:bg-[#232847] border border-white/15 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Terminal className="w-3.5 h-3.5 text-[#FF4DA6]" />
-                      <span>Upload to {slot.label}</span>
-                    </button>
-                  )}
                 </div>
 
                 {isLoadingContent ? (
@@ -904,14 +975,17 @@ export const WachawiStreamStage: React.FC<WachawiStreamStageProps> = ({
                       </div>
                     </div>
 
-                    {isAdmin && !searchQuery.trim() && (
+                    {!searchQuery.trim() && (
                       <button
                         type="button"
-                        onClick={onOpenAdminConsole}
+                        onClick={() => {
+                          handleWatchFeatured();
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
                         className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#FF3B9A] to-[#2CE6FF] hover:brightness-110 rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add {slot.shortLabel}</span>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Watch now</span>
                       </button>
                     )}
                   </div>

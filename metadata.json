@@ -1,7 +1,7 @@
 {
   "name": "Cadence",
   "description": "A daily focus-time and meeting-prep planner connected to Google Calendar that highlights fragmented gaps, suggests deep-work blocks, and organizes prep notes for today's meetings.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

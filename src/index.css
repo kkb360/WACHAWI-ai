@@ -251,6 +251,66 @@
   opacity: 0.08;
 }
 
+/* Seamless Looping Character Motion on Hero Backdrop (when no video advert is set) */
+@keyframes heroCharacterLoop {
+  0% {
+    transform: scale(1.01) translate3d(0px, 0px, 0px) rotate(0deg);
+    filter: saturate(1.04) brightness(1);
+  }
+  25% {
+    transform: scale(1.045) translate3d(-1.2%, -0.8%, 0px) rotate(-0.35deg);
+    filter: saturate(1.1) brightness(1.04);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-0.4%, 0.6%, 0px) rotate(0.25deg);
+    filter: saturate(1.14) brightness(1.06);
+  }
+  75% {
+    transform: scale(1.035) translate3d(0.8%, -0.5%, 0px) rotate(-0.2deg);
+    filter: saturate(1.08) brightness(1.03);
+  }
+  100% {
+    transform: scale(1.01) translate3d(0px, 0px, 0px) rotate(0deg);
+    filter: saturate(1.04) brightness(1);
+  }
+}
+
+.hero-character-loop {
+  animation: heroCharacterLoop 12s ease-in-out infinite;
+  transform-origin: 78% 32%;
+  will-change: transform, filter;
+}
+
+@keyframes heroNeonSweep {
+  0%, 100% {
+    opacity: 0.16;
+    transform: translate3d(-4%, 0, 0);
+  }
+  50% {
+    opacity: 0.34;
+    transform: translate3d(4%, -2%, 0);
+  }
+}
+
+.hero-neon-sweep {
+  animation: heroNeonSweep 6.5s ease-in-out infinite;
+}
+
+/* Official Google 4-color accent strip for Connect Calendar */
+.google-accent-bar {
+  background: linear-gradient(
+    90deg,
+    #4285F4 0%,
+    #4285F4 25%,
+    #EA4335 25%,
+    #EA4335 50%,
+    #FBBC05 50%,
+    #FBBC05 75%,
+    #34A853 75%,
+    #34A853 100%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

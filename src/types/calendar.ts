@@ -249,3 +249,71 @@ export type CalendarConfirmationRequest =
       hasExternalAttendees: boolean;
       attendeeCount: number;
     };
+
+export type UploadFileCategory = 'video' | 'audio' | 'image' | 'document';
+export type UploadVisibility = 'public' | 'private';
+
+export interface UserUploadDoc {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath: string;
+  downloadUrl: string;
+  category: UploadFileCategory;
+  visibility: UploadVisibility;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtLabel?: string;
+}
+
+export interface ChatRoomDoc {
+  id: string;
+  name: string;
+  topic: string;
+  createdBy: string;
+  createdAt?: unknown;
+  createdAtLabel?: string;
+}
+
+export interface ChatMessageDoc {
+  id: string;
+  roomId: string;
+  senderUid: string;
+  senderName: string;
+  senderPhotoUrl: string;
+  text: string;
+  attachmentUrl: string;
+  attachmentName: string;
+  attachmentType: string;
+  createdAt?: unknown;
+  createdAtLabel?: string;
+}
+
+export interface UserProfileDoc {
+  uid: string;
+  username: string;
+  photoUrl: string;
+  updatedAt?: unknown;
+}
+
+export type VideoRoomStatus = 'waiting' | 'active' | 'ended';
+
+export interface VideoRoomDoc {
+  id: string;
+  roomName: string;
+  hostUid: string;
+  hostName: string;
+  guestUid: string;
+  guestName: string;
+  status: VideoRoomStatus;
+  offerSdp: string;
+  offerType: '' | 'offer';
+  answerSdp: string;
+  answerType: '' | 'answer';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtLabel?: string;
+}

@@ -1,8 +1,8 @@
 import React from 'react';
-import { Calendar, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { WachawiLogo } from './WachawiLogo';
 
-export type WorkspaceTab = 'stream' | 'culture' | 'plan' | 'focus';
+export type WorkspaceTab = 'stream' | 'culture' | 'community' | 'plan' | 'focus';
 
 interface TopBarProps {
   isSignedIn: boolean;
@@ -23,6 +23,7 @@ interface TopBarProps {
 const NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
   { id: 'stream', label: 'WACHAWI Stream' },
   { id: 'culture', label: 'Tabloids & Media' },
+  { id: 'community', label: 'Community' },
   { id: 'plan', label: "Today's Plan" },
   { id: 'focus', label: 'Focus Blocks' },
 ];
@@ -118,12 +119,27 @@ export const TopBar: React.FC<TopBarProps> = ({
                   type="button"
                   onClick={onConnectCalendar}
                   disabled={isSigningIn}
-                  className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-[#09090F] bg-[#C8FF00] hover:bg-[#d8ff48] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                  className="relative overflow-hidden inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#1F1F1F] bg-white hover:bg-[#F8F9FA] border border-[#DADCE0] rounded-md shadow-xs transition-all whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
                 >
-                  <Calendar className="w-3.5 h-3.5" />
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="4" width="18" height="17" rx="3" fill="#FFFFFF" stroke="#4285F4" strokeWidth="2" />
+                    <path d="M3 8a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2H3V8z" fill="#4285F4" />
+                    <rect x="7" y="12.5" width="3.5" height="3.5" rx="0.5" fill="#EA4335" />
+                    <rect x="13.5" y="12.5" width="3.5" height="3.5" rx="0.5" fill="#34A853" />
+                    <rect x="7" y="17" width="3.5" height="2" rx="0.5" fill="#FBBC05" />
+                    <path d="M8 2.5v3M16 2.5v3" stroke="#1967D2" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
                   <span className="hidden sm:inline">
                     {isSigningIn ? 'Connecting...' : 'Connect Calendar'}
                   </span>
+                  <span
+                    aria-hidden="true"
+                    className="google-accent-bar absolute inset-x-0 bottom-0 h-[3px]"
+                  />
                 </button>
               )}
               <button

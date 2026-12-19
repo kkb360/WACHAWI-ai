@@ -7,28 +7,38 @@ import {
   ArrowLeft,
   Check,
   Clapperboard,
+  Code2,
+  Copy,
   Disc3,
   Edit3,
   Eye,
+  EyeOff,
   Film,
+  Flame,
   FolderOpen,
   Image as ImageIcon,
+  KeyRound,
   Lock,
+  Mail,
   Mic,
   Newspaper,
   Plus,
   Radio,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Terminal,
   Trash2,
   Upload,
+  UploadCloud,
 } from 'lucide-react';
 import type {
   ContentItem,
   ContentItemType,
   FeaturedStreamConfig,
   StreamSourceType,
+  UserUploadDoc,
 } from '../types/calendar';
 import {
   AI_MEDIA_SLOTS,
@@ -38,23 +48,48 @@ import {
   LOCAL_ARTWORK_PRESETS,
   publishContentItem,
   resetFeaturedStreamConfig,
+  resetHeroAdvertConfig,
   saveFeaturedStreamConfig,
+  saveHeroAdvertConfig,
   SCHEMA_LIMITS,
   subscribeAdminContent,
   subscribeFeaturedStream,
+  subscribeHeroAdvert,
   updateContentItem,
   type SaveFeaturedStreamInput,
   type UpsertContentInput,
 } from '../lib/firestoreContent';
-import { BOOTSTRAP_ADMIN_EMAIL } from '../lib/googleAuth';
+import {
+  BOOTSTRAP_ADMIN_EMAIL,
+  FIREBASE_AUTH_PROVIDERS_URL,
+  generateStrongPassword,
+  resendVerificationEmail,
+  type StaffAccessProfile,
+} from '../lib/googleAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { AdminSecurityPanel } from './AdminSecurityPanel';
+import { MultiFileUploader } from './MultiFileUploader';
+import {
+  deleteUserUpload,
+  formatFileSize,
+  subscribeMyUploads,
+} from '../lib/storageUploads';
 
 interface UbuntuAdminStudioProps {
   user: User | null;
+  staffProfile: StaffAccessProfile;
   isAdmin: boolean;
   isCheckingAdmin: boolean;
   isSigningIn: boolean;
   onSignIn: () => void;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onEmailSignUp: (
+    email: string,
+    password: string,
+    displayName: string
+  ) => Promise<void>;
+  onForgotPassword: (email: string) => Promise<void>;
+  onRefreshAccess: () => Promise<void>;
   onExitToAudience: () => void;
 }
 
@@ -71,6 +106,8 @@ const SA_CITIES = [
 
 type DockSection =
   | 'quickstart'
+  | 'advert'
+  | 'uploads'
   | 'all'
   | 'ai_movies'
   | 'ai_shorts'
@@ -78,6 +115,7 @@ type DockSection =
   | 'ai_music'
   | 'ai_podcast'
   | 'tabloid'
+  | 'security'
   | 'terminal';
 
 const EMPTY_FORM: UpsertContentInput = {
@@ -110,10 +148,15 @@ const UPLOAD_SLOT_OPTIONS: {
 
 export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
   user,
+  staffProfile,
   isAdmin,
   isCheckingAdmin,
   isSigningIn,
   onSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
+  onForgotPassword,
+  onRefreshAccess,
   onExitToAudience,
 }) => {
   const [dockSection, setDockSection] = useState<DockSection>('quickstart');
@@ -123,6 +166,27 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [adminBatchUploads, setAdminBatchUploads] = useState<UserUploadDoc[]>([]);
+  const [copiedUploadId, setCopiedUploadId] = useState<string | null>(null);
+
+  // Admin Login / Password Creation Window State
+  const [authTab, setAuthTab] = useState<'signin' | 'create_password'>('signin');
+  const [adminEmailInput, setAdminEmailInput] = useState(BOOTSTRAP_ADMIN_EMAIL);
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [adminConfirmPasswordInput, setAdminConfirmPasswordInput] =
+    useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [copiedGenerated, setCopiedGenerated] = useState(false);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<{
+    tone: 'error' | 'success';
+    text: string;
+    showConsoleHint?: boolean;
+  } | null>(null);
+  const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [verificationFeedback, setVerificationFeedback] = useState<
+    string | null
+  >(null);
 
   // Featured Quickstart Stream state (synced with /streamConfig/featured)
   const [featuredStream, setFeaturedStream] = useState<FeaturedStreamConfig>(
@@ -137,6 +201,20 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
   });
   const [isSavingStream, setIsSavingStream] = useState(false);
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
+
+  // Hero "What's Hot Now" Video Advert state (synced with /streamConfig/heroAdvert)
+  const [heroAdvert, setHeroAdvert] = useState<FeaturedStreamConfig | null>(
+    null
+  );
+  const [advertForm, setAdvertForm] = useState<SaveFeaturedStreamInput>({
+    title: "What's Hot Now",
+    subtitle: 'Watch the latest WACHAWI drop now',
+    sourceType: 'url',
+    videoSource: '',
+    posterUrl: '',
+  });
+  const [isSavingAdvert, setIsSavingAdvert] = useState(false);
+  const [advertNotice, setAdvertNotice] = useState<string | null>(null);
   const [clockStr, setClockStr] = useState(() =>
     new Date().toLocaleTimeString([], {
       weekday: 'short',
@@ -145,8 +223,9 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
     })
   );
   const [terminalLogs, setTerminalLogs] = useState<string[]>([
-    'Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-cadence x86_64)',
-    'cadence-cms daemon active · Firestore content pipeline ready',
+    'Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-wachawi x86_64)',
+    `Primary Admin & Developer: ${BOOTSTRAP_ADMIN_EMAIL}`,
+    'wachawi-cms daemon active · Firestore content pipeline ready',
   ]);
 
   const appendLog = (line: string) => {
@@ -156,6 +235,150 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
       second: '2-digit',
     });
     setTerminalLogs((prev) => [`[${stamp}] ${line}`, ...prev].slice(0, 40));
+  };
+
+  const handleGenerateLoginPassword = () => {
+    const generated = generateStrongPassword(16);
+    setAdminPasswordInput(generated);
+    setAdminConfirmPasswordInput(generated);
+    setShowAdminPassword(true);
+    setAuthFeedback(null);
+  };
+
+  const handleCopyLoginPassword = async () => {
+    if (!adminPasswordInput) return;
+    try {
+      await navigator.clipboard.writeText(adminPasswordInput);
+      setCopiedGenerated(true);
+      window.setTimeout(() => setCopiedGenerated(false), 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted iframes
+    }
+  };
+
+  const handleAdminEmailAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthFeedback(null);
+
+    const trimmedEmail = adminEmailInput.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setAuthFeedback({
+        tone: 'error',
+        text: 'Please enter a valid email address.',
+      });
+      return;
+    }
+
+    if (authTab === 'create_password') {
+      if (adminPasswordInput.length < 8) {
+        setAuthFeedback({
+          tone: 'error',
+          text: 'Create a password with at least 8 characters.',
+        });
+        return;
+      }
+      if (adminPasswordInput !== adminConfirmPasswordInput) {
+        setAuthFeedback({
+          tone: 'error',
+          text: 'Passwords do not match.',
+        });
+        return;
+      }
+    } else if (adminPasswordInput.length < 6) {
+      setAuthFeedback({
+        tone: 'error',
+        text: 'Enter your password (at least 6 characters).',
+      });
+      return;
+    }
+
+    setIsSubmittingAuth(true);
+    try {
+      if (authTab === 'signin') {
+        await onEmailSignIn(trimmedEmail, adminPasswordInput);
+      } else {
+        await onEmailSignUp(
+          trimmedEmail,
+          adminPasswordInput,
+          trimmedEmail.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
+            ? 'WACHAWI Admin & Developer'
+            : ''
+        );
+        setAuthFeedback({
+          tone: 'success',
+          text: `Password created for ${trimmedEmail}. Check your inbox for the Firebase verification link to activate Admin & Developer access.`,
+        });
+      }
+      setAdminPasswordInput('');
+      setAdminConfirmPasswordInput('');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to authenticate.';
+      setAuthFeedback({
+        tone: 'error',
+        text: msg,
+        showConsoleHint: msg.toLowerCase().includes('not yet enabled'),
+      });
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleAdminResetPassword = async () => {
+    setAuthFeedback(null);
+    const trimmedEmail = adminEmailInput.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setAuthFeedback({
+        tone: 'error',
+        text: 'Enter your admin email address first.',
+      });
+      return;
+    }
+    setIsSubmittingAuth(true);
+    try {
+      await onForgotPassword(trimmedEmail);
+      setAuthFeedback({
+        tone: 'success',
+        text: `Password reset email sent to ${trimmedEmail}.`,
+      });
+    } catch (err) {
+      setAuthFeedback({
+        tone: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to send password reset email.',
+      });
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setVerificationFeedback(null);
+    try {
+      await resendVerificationEmail();
+      setVerificationFeedback(
+        `Verification email resent to ${user?.email}. Open the link in your inbox, then click "I've Verified — Unlock Studio".`
+      );
+    } catch (err) {
+      setVerificationFeedback(
+        err instanceof Error ? err.message : 'Could not resend verification.'
+      );
+    }
+  };
+
+  const handleCheckVerification = async () => {
+    setIsCheckingVerification(true);
+    setVerificationFeedback(null);
+    try {
+      await onRefreshAccess();
+      setVerificationFeedback(
+        'Checked verification status. If still pending, click the verification link in your inbox or use Sign in with Google below.'
+      );
+    } finally {
+      setIsCheckingVerification(false);
+    }
   };
 
   useEffect(() => {
@@ -200,6 +423,38 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
       (err) => {
         appendLog(`[ERR] Featured stream config failed: ${err.message}`);
       }
+    );
+    return unsub;
+  }, [user, isAdmin]);
+
+  useEffect(() => {
+    if (!user || !isAdmin) return;
+    const unsub = subscribeHeroAdvert(
+      (config) => {
+        setHeroAdvert(config);
+        if (config) {
+          setAdvertForm({
+            title: config.title,
+            subtitle: config.subtitle,
+            sourceType: config.sourceType,
+            videoSource: config.videoSource,
+            posterUrl: config.posterUrl,
+          });
+        }
+      },
+      (err) => {
+        appendLog(`[ERR] Hero advert config failed: ${err.message}`);
+      }
+    );
+    return unsub;
+  }, [user, isAdmin]);
+
+  useEffect(() => {
+    if (!user || !isAdmin) return;
+    const unsub = subscribeMyUploads(
+      user.uid,
+      (loaded) => setAdminBatchUploads(loaded),
+      (err) => appendLog(`[ERR] Batch uploads stream failed: ${err.message}`)
     );
     return unsub;
   }, [user, isAdmin]);
@@ -373,6 +628,71 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
     appendLog(`Staged video drop /contentItems/${drop.id} for Quickstart slot`);
   };
 
+  const handleSaveHeroAdvert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !isAdmin) return;
+    setIsSavingAdvert(true);
+    setAdvertNotice(null);
+    try {
+      await saveHeroAdvertConfig(advertForm, user.uid);
+      appendLog(
+        `[OK] PUT /streamConfig/heroAdvert (${advertForm.sourceType}: "${advertForm.videoSource.slice(0, 36)}") — live on hero banner`
+      );
+      setAdvertNotice(
+        "What's Hot Now video advert published live on the streaming banner."
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog(`[ERR] Hero advert update failed: ${msg}`);
+      setAdvertNotice(`Error: ${msg}`);
+    } finally {
+      setIsSavingAdvert(false);
+    }
+  };
+
+  const handleResetHeroAdvert = async () => {
+    if (!user || !isAdmin) return;
+    setIsSavingAdvert(true);
+    setAdvertNotice(null);
+    try {
+      await resetHeroAdvertConfig();
+      setAdvertForm({
+        title: "What's Hot Now",
+        subtitle: 'Watch the latest WACHAWI drop now',
+        sourceType: 'url',
+        videoSource: '',
+        posterUrl: '',
+      });
+      appendLog(
+        '[OK] DELETE /streamConfig/heroAdvert — restored looping character artwork'
+      );
+      setAdvertNotice(
+        'Removed hero video advert. Animated looping hero artwork is now showing.'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog(`[ERR] Hero advert reset failed: ${msg}`);
+      setAdvertNotice(`Error: ${msg}`);
+    } finally {
+      setIsSavingAdvert(false);
+    }
+  };
+
+  const handlePromoteVideoDropToAdvert = (drop: ContentItem) => {
+    const detected = detectStreamSourceType(drop.mediaUrl);
+    setAdvertForm({
+      title: drop.title,
+      subtitle: drop.subtitle || `${drop.creator} · ${drop.category}`,
+      sourceType: detected,
+      videoSource: drop.mediaUrl,
+      posterUrl: drop.coverUrl,
+    });
+    setAdvertNotice(
+      `Loaded "${drop.title}" into What's Hot Advert. Click "Publish Hero Advert" to go live.`
+    );
+    appendLog(`Staged /contentItems/${drop.id} for What's Hot Now hero advert`);
+  };
+
   const videoDrops = items.filter(
     (item) =>
       (item.type === 'ai_movies' ||
@@ -409,7 +729,7 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
         <div className="flex items-center gap-4">
           <span className="font-medium text-white">Activities</span>
           <span className="text-[#AEA79F] hidden sm:inline">
-            Cadence Admin Studio (Ubuntu 24.04 LTS)
+            WACHAWI Admin &amp; Developer Studio (Ubuntu 24.04 LTS)
           </span>
         </div>
 
@@ -417,9 +737,16 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
 
         <div className="flex items-center gap-3">
           {user?.email && (
-            <span className="hidden md:inline font-mono text-[11px] text-[#AEA79F]">
-              {user.email}
-            </span>
+            <div className="hidden md:flex items-center gap-2">
+              <span className="font-mono text-[11px] text-[#AEA79F]">
+                {user.email}
+              </span>
+              {staffProfile.isStaff && (
+                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#77216F]/70 border border-[#E95420]/50 text-[#F8E7F6]">
+                  {staffProfile.roleLabel}
+                </span>
+              )}
+            </div>
           )}
           <button
             type="button"
@@ -442,6 +769,8 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
           {(
             [
               { id: 'quickstart', label: 'Quickstart Video', icon: Radio },
+              { id: 'advert', label: "What's Hot Advert", icon: Flame },
+              { id: 'uploads', label: 'Batch Multi-File Upload', icon: UploadCloud },
               { id: 'all', label: 'All Uploads', icon: FolderOpen },
               { id: 'ai_movies', label: 'AI Movies', icon: Film },
               { id: 'ai_shorts', label: 'AI Shorts', icon: Clapperboard },
@@ -449,6 +778,7 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
               { id: 'ai_music', label: 'AI Music', icon: Disc3 },
               { id: 'ai_podcast', label: 'AI Podcast', icon: Mic },
               { id: 'tabloid', label: 'Tabloids', icon: Newspaper },
+              { id: 'security', label: 'Admin & Dev Security', icon: KeyRound },
               { id: 'terminal', label: 'Bash Terminal', icon: Terminal },
             ] as const
           ).map((entry) => {
@@ -496,11 +826,11 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
         {/* Desktop Window Container */}
         <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
           {!user ? (
-            /* Ubuntu GDM Lock / Sign-In Window */
-            <div className="max-w-lg mx-auto mt-10 bg-[#242424] border border-white/15 rounded-xl shadow-2xl overflow-hidden">
+            /* Ubuntu GDM Lock / Admin & Developer Sign-In + Password Creation Window */
+            <div className="max-w-lg mx-auto mt-6 bg-[#242424] border border-white/15 rounded-xl shadow-2xl overflow-hidden">
               <div className="h-10 bg-[#2C2C2C] border-b border-black/40 px-4 flex items-center justify-between">
                 <span className="text-xs font-medium text-[#DFDBD2]">
-                  Ubuntu Authentication — root@cadence
+                  Ubuntu Authentication — root@wachawi
                 </span>
                 <div className="flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-full bg-[#5E5C64]" />
@@ -513,35 +843,347 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
                   />
                 </div>
               </div>
-              <div className="p-8 text-center space-y-5">
-                <div className="w-14 h-14 mx-auto rounded-full bg-[#77216F]/40 border border-[#E95420]/50 flex items-center justify-center">
-                  <Lock className="w-6 h-6 text-[#E95420]" />
+              <div className="p-6 sm:p-7 space-y-5">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-12 h-12 rounded-full bg-[#77216F]/45 border border-[#E95420]/50 flex items-center justify-center shrink-0">
+                    <Lock className="w-5 h-5 text-[#E95420]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="text-lg font-bold text-white">
+                      Admin &amp; Developer Console
+                    </h1>
+                    <p className="text-xs text-[#AEA79F] mt-1 leading-relaxed">
+                      Primary Admin &amp; Developer:{' '}
+                      <code className="text-[#FF9B7A] font-mono">
+                        {BOOTSTRAP_ADMIN_EMAIL}
+                      </code>
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h1 className="text-xl font-bold text-white">
-                    Admin Console Login
-                  </h1>
-                  <p className="text-xs text-[#AEA79F] mt-2 leading-relaxed">
-                    Sign in with your verified Google admin account to upload
-                    and manage Tabloids, Music, and Videos for the Audience app.
+
+                {/* Primary Google Sign-In (Instant Verified Admin & Developer Access) */}
+                <div className="p-4 rounded-lg bg-[#1E1E1E] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">
+                      Instant Verification (Recommended)
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#8AE234]">
+                      <ShieldCheck className="w-3 h-3" />
+                      Admin + Dev
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#AEA79F] leading-relaxed">
+                    Sign in with Google as{' '}
+                    <span className="text-white font-mono">
+                      {BOOTSTRAP_ADMIN_EMAIL}
+                    </span>{' '}
+                    for instant verified Admin &amp; Developer access. Once
+                    inside, you can also set or update your password under{' '}
+                    <span className="text-[#E95420]">Admin &amp; Dev Security</span>.
                   </p>
-                </div>
-                <div className="flex justify-center pt-1">
                   <GoogleSignInButton
                     onClick={onSignIn}
-                    disabled={isSigningIn}
+                    disabled={isSigningIn || isSubmittingAuth}
                     label={
                       isSigningIn
                         ? 'Authenticating...'
-                        : 'Sign in with Google'
+                        : 'Continue with Google'
                     }
                   />
                 </div>
+
+                {/* Divider */}
+                <div className="flex items-center gap-3">
+                  <div className="h-px flex-1 bg-white/10" />
+                  <span className="text-[11px] font-mono text-[#AEA79F]">
+                    or use Email &amp; Password
+                  </span>
+                  <div className="h-px flex-1 bg-white/10" />
+                </div>
+
+                {/* Sign In vs Create Password Tabs */}
+                <div className="grid grid-cols-2 rounded-md bg-[#1B1B1B] p-1 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('signin');
+                      setAuthFeedback(null);
+                    }}
+                    className={`py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                      authTab === 'signin'
+                        ? 'bg-[#E95420] text-white'
+                        : 'text-[#AEA79F] hover:text-white'
+                    }`}
+                  >
+                    Password Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('create_password');
+                      setAuthFeedback(null);
+                    }}
+                    className={`py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                      authTab === 'create_password'
+                        ? 'bg-[#77216F] text-white'
+                        : 'text-[#AEA79F] hover:text-white'
+                    }`}
+                  >
+                    Create Password
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleAdminEmailAuthSubmit(e)}
+                  className="space-y-3.5"
+                >
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="ubuntu-admin-email"
+                      className="block text-xs font-medium text-[#DFDBD2]"
+                    >
+                      Admin / Developer Email
+                    </label>
+                    <input
+                      id="ubuntu-admin-email"
+                      type="email"
+                      value={adminEmailInput}
+                      onChange={(e) => setAdminEmailInput(e.target.value)}
+                      placeholder={BOOTSTRAP_ADMIN_EMAIL}
+                      autoComplete="email"
+                      required
+                      disabled={isSubmittingAuth}
+                      className="w-full px-3 py-2 bg-[#1B1B1B] border border-white/15 rounded-md text-xs font-mono text-white placeholder-[#7A7671] focus:border-[#E95420] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="ubuntu-admin-password"
+                        className="text-xs font-medium text-[#DFDBD2]"
+                      >
+                        {authTab === 'create_password'
+                          ? 'New Password (min. 8 chars)'
+                          : 'Password'}
+                      </label>
+                      {authTab === 'create_password' ? (
+                        <button
+                          type="button"
+                          onClick={handleGenerateLoginPassword}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E95420] hover:text-[#ff7c4d] cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Generate Strong</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleAdminResetPassword()}
+                          disabled={isSubmittingAuth}
+                          className="text-[11px] font-medium text-[#E95420] hover:text-[#ff7c4d] cursor-pointer"
+                        >
+                          Reset password
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          id="ubuntu-admin-password"
+                          type={showAdminPassword ? 'text' : 'password'}
+                          value={adminPasswordInput}
+                          onChange={(e) =>
+                            setAdminPasswordInput(e.target.value)
+                          }
+                          placeholder={
+                            authTab === 'create_password'
+                              ? 'Create strong admin password'
+                              : 'Enter your password'
+                          }
+                          autoComplete={
+                            authTab === 'create_password'
+                              ? 'new-password'
+                              : 'current-password'
+                          }
+                          required
+                          disabled={isSubmittingAuth}
+                          className="w-full px-3 py-2 pr-9 bg-[#1B1B1B] border border-white/15 rounded-md text-xs font-mono text-white placeholder-[#7A7671] focus:border-[#E95420] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowAdminPassword((prev) => !prev)
+                          }
+                          aria-label={
+                            showAdminPassword
+                              ? 'Hide password'
+                              : 'Show password'
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#AEA79F] hover:text-white cursor-pointer"
+                        >
+                          {showAdminPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      {authTab === 'create_password' && adminPasswordInput && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyLoginPassword()}
+                          className="px-2.5 py-2 text-[11px] font-medium bg-[#2C2C2C] hover:bg-[#3A3A3A] border border-white/15 rounded-md text-[#DFDBD2] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          {copiedGenerated ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#8AE234]" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {authTab === 'create_password' && (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="ubuntu-admin-confirm-password"
+                        className="block text-xs font-medium text-[#DFDBD2]"
+                      >
+                        Confirm Password
+                      </label>
+                      <input
+                        id="ubuntu-admin-confirm-password"
+                        type={showAdminPassword ? 'text' : 'password'}
+                        value={adminConfirmPasswordInput}
+                        onChange={(e) =>
+                          setAdminConfirmPasswordInput(e.target.value)
+                        }
+                        placeholder="Re-enter password"
+                        autoComplete="new-password"
+                        required
+                        disabled={isSubmittingAuth}
+                        className="w-full px-3 py-2 bg-[#1B1B1B] border border-white/15 rounded-md text-xs font-mono text-white placeholder-[#7A7671] focus:border-[#E95420] focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {authFeedback && (
+                    <div
+                      role={authFeedback.tone === 'error' ? 'alert' : 'status'}
+                      className={`p-3 rounded-md border text-xs leading-relaxed space-y-2 ${
+                        authFeedback.tone === 'error'
+                          ? 'bg-red-950/50 border-red-500/40 text-red-200'
+                          : 'bg-[#1D2D18] border-[#8AE234]/40 text-[#D7F9C4]'
+                      }`}
+                    >
+                      <p>{authFeedback.text}</p>
+                      {authFeedback.showConsoleHint && (
+                        <a
+                          href={FIREBASE_AUTH_PROVIDERS_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block underline font-semibold text-white hover:text-[#E95420]"
+                        >
+                          Enable Email/Password in Firebase Console
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAuth || isSigningIn}
+                    className="w-full py-2.5 text-xs font-bold bg-[#E95420] hover:bg-[#f06433] text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSubmittingAuth
+                      ? authTab === 'create_password'
+                        ? 'Creating Password...'
+                        : 'Signing In...'
+                      : authTab === 'create_password'
+                        ? 'Create Admin & Developer Password'
+                        : 'Sign In to Console'}
+                  </button>
+                </form>
               </div>
             </div>
           ) : isCheckingAdmin ? (
             <div className="max-w-md mx-auto mt-16 text-center font-mono text-xs text-[#DFDBD2]">
-              Verifying sudo privileges for {user.email}...
+              Verifying Admin &amp; Developer sudo privileges for {user.email}...
+            </div>
+          ) : !isAdmin && staffProfile.isBootstrapOwner && !user.emailVerified ? (
+            /* Verification Gate for thek3rsa@gmail.com Email/Password Account */
+            <div className="max-w-lg mx-auto mt-10 bg-[#242424] border border-[#E95420]/50 rounded-xl shadow-2xl overflow-hidden">
+              <div className="h-10 bg-[#2C2C2C] border-b border-black/40 px-4 flex items-center justify-between">
+                <span className="text-xs font-medium text-[#DFDBD2]">
+                  Email Verification Required — {BOOTSTRAP_ADMIN_EMAIL}
+                </span>
+                <button
+                  type="button"
+                  onClick={onExitToAudience}
+                  aria-label="Close"
+                  className="w-3 h-3 rounded-full bg-[#E95420] cursor-pointer"
+                />
+              </div>
+              <div className="p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <Mail className="w-5 h-5 text-[#E95420] shrink-0 mt-0.5" />
+                  <div className="space-y-1.5">
+                    <h2 className="text-sm font-bold text-white">
+                      Verify {user.email} to activate Admin &amp; Developer
+                      access
+                    </h2>
+                    <p className="text-xs text-[#AEA79F] leading-relaxed">
+                      Your password account is active, and Firestore security
+                      rules require a verified email before granting Admin &amp;
+                      Developer write access. Open the verification email in
+                      your inbox, or sign in with Google for instant
+                      verification.
+                    </p>
+                  </div>
+                </div>
+
+                {verificationFeedback && (
+                  <p className="p-3 rounded-md bg-[#1E1E1E] border border-white/10 text-xs text-[#DFDBD2]">
+                    {verificationFeedback}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCheckVerification()}
+                    disabled={isCheckingVerification}
+                    className="px-4 py-2 text-xs font-bold bg-[#E95420] hover:bg-[#f06433] text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {isCheckingVerification
+                      ? 'Checking...'
+                      : "I've Verified — Unlock Studio"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleResendVerification()}
+                    className="px-3.5 py-2 text-xs font-medium bg-[#3D3D3D] hover:bg-[#4A4A4A] text-white rounded-md transition-colors cursor-pointer"
+                  >
+                    Resend Verification Email
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-white/10">
+                  <GoogleSignInButton
+                    onClick={onSignIn}
+                    disabled={isSigningIn}
+                    label="Or Sign In with Google (Instant Verification)"
+                  />
+                </div>
+              </div>
             </div>
           ) : !isAdmin ? (
             <div className="max-w-lg mx-auto mt-10 bg-[#242424] border border-[#E95420]/50 rounded-xl shadow-2xl overflow-hidden">
@@ -561,12 +1203,16 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
                   <ShieldAlert className="w-5 h-5 text-[#E95420] shrink-0 mt-0.5" />
                   <div className="space-y-1.5">
                     <h2 className="text-sm font-bold text-white">
-                      {user.email} is not in the admin group
+                      {user.email} is not in the Admin or Developer group
                     </h2>
                     <p className="text-xs text-[#AEA79F] leading-relaxed">
                       Firestore security rules restrict content uploads to the
-                      verified owner account ({BOOTSTRAP_ADMIN_EMAIL}) or users
-                      registered in <code className="text-[#E95420]">/admins</code>.
+                      verified Admin &amp; Developer owner (
+                      <code className="text-[#E95420]">
+                        {BOOTSTRAP_ADMIN_EMAIL}
+                      </code>
+                      ) or staff registered in{' '}
+                      <code className="text-[#E95420]">/admins</code>.
                     </p>
                   </div>
                 </div>
@@ -582,18 +1228,34 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
               </div>
             </div>
           ) : (
-            /* Authenticated Ubuntu Admin Window */
+            /* Authenticated Ubuntu Admin & Developer Window */
             <div className="max-w-[1320px] mx-auto bg-[#242424] border border-white/15 rounded-xl shadow-2xl overflow-hidden">
               {/* GNOME Yaru Titlebar */}
               <div className="h-11 bg-[#2C2C2C] border-b border-black/50 px-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <Terminal className="w-4 h-4 text-[#E95420] shrink-0" />
                   <span className="font-mono text-xs font-medium text-[#F2F2F2] truncate">
-                    admin@ubuntu-cadence:~/content-studio
+                    admin-dev@ubuntu-wachawi:~/content-studio
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-[#300A24] border border-[#E95420]/45 text-[#FF9B7A]">
+                    <Code2 className="w-3 h-3" />
+                    {staffProfile.roleLabel}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setDockSection('security')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-[#383838] hover:bg-[#4A4A4A] text-[#F2F2F2] rounded transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3 text-[#E95420]" />
+                    <span>
+                      {staffProfile.hasPasswordProvider
+                        ? 'Password & Roles'
+                        : 'Set Password'}
+                    </span>
+                  </button>
                   <div className="flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-full bg-[#5E5C64]" />
                     <span className="w-3 h-3 rounded-full bg-[#5E5C64]" />
@@ -766,7 +1428,7 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
                               subtitle: e.target.value,
                             }))
                           }
-                          placeholder="Hosted by Sanele · Johannesburg Studio"
+                          placeholder="The Keyboard Kowboyz · Johannesburg Studio"
                           className="w-full px-3 py-2 text-sm bg-[#2B2B2B] border border-white/15 rounded-md text-white placeholder-[#888] focus:border-[#E95420] focus:outline-none"
                         />
                       </div>
@@ -957,6 +1619,581 @@ export const UbuntuAdminStudio: React.FC<UbuntuAdminStudioProps> = ({
                     </div>
                   </section>
                 </div>
+              ) : dockSection === 'advert' ? (
+                /* What's Hot Now Hero Video Advert Manager (/streamConfig/heroAdvert) */
+                <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-black/50">
+                  <section className="lg:col-span-6 p-5 sm:p-6 bg-[#1E1E1E] space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold text-white">
+                          What&apos;s Hot Now — Hero Video Advert
+                        </h2>
+                        <p className="text-xs text-[#AEA79F] mt-0.5">
+                          Replaces the looping character hero artwork with a
+                          live video advert (<code className="text-[#E95420]">/streamConfig/heroAdvert</code>).
+                        </p>
+                      </div>
+                      {heroAdvert && (
+                        <button
+                          type="button"
+                          onClick={() => void handleResetHeroAdvert()}
+                          disabled={isSavingAdvert}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium bg-[#3D3D3D] hover:bg-[#4E4E4E] text-[#F2F2F2] rounded transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Use Animated Art</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {advertNotice && (
+                      <div
+                        role="status"
+                        className={`p-3 rounded-md text-xs border ${
+                          advertNotice.startsWith('Error:')
+                            ? 'bg-red-950/60 border-red-500/40 text-red-200'
+                            : 'bg-[#1D3219] border-[#8AE234]/40 text-[#C8F7A6]'
+                        }`}
+                      >
+                        {advertNotice}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: 'url', label: 'Direct Video URL (.mp4 / .webm)' },
+                          { id: 'mux', label: 'Mux Playback ID' },
+                        ] as { id: StreamSourceType; label: string }[]
+                      ).map((opt) => {
+                        const active = advertForm.sourceType === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setAdvertForm((prev) => ({
+                                ...prev,
+                                sourceType: opt.id,
+                              }))
+                            }
+                            className={`py-2 px-3 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#E95420] border-[#E95420] text-white'
+                                : 'bg-[#2B2B2B] border-white/10 text-[#DFDBD2] hover:bg-[#363636]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <form
+                      onSubmit={(e) => void handleSaveHeroAdvert(e)}
+                      className="space-y-3.5"
+                    >
+                      <div>
+                        <label
+                          htmlFor="ad-video-source"
+                          className="block text-xs font-medium text-[#DFDBD2] mb-1"
+                        >
+                          {advertForm.sourceType === 'mux'
+                            ? 'Mux Playback ID *'
+                            : 'Direct Video Advert URL (.mp4 / .webm) *'}
+                        </label>
+                        <input
+                          id="ad-video-source"
+                          type="text"
+                          required
+                          maxLength={SCHEMA_LIMITS.MEDIA_URL_MAX}
+                          value={advertForm.videoSource}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const detected = val.trim()
+                              ? detectStreamSourceType(val)
+                              : advertForm.sourceType;
+                            setAdvertForm((prev) => ({
+                              ...prev,
+                              videoSource: val,
+                              sourceType: detected,
+                            }));
+                          }}
+                          placeholder={
+                            advertForm.sourceType === 'mux'
+                              ? 'e.g. jwmIE4m9De02B8TLpBHxOHX7ywGnjWxYQxork1Jn5ffE'
+                              : 'https://.../whats-hot-advert.mp4'
+                          }
+                          className="w-full px-3 py-2 font-mono text-xs bg-[#2B2B2B] border border-white/15 rounded-md text-white placeholder-[#888] focus:border-[#E95420] focus:outline-none"
+                        />
+                        <p className="text-[11px] text-[#AEA79F] mt-1">
+                          Upload videos in Batch Multi-File Upload and click
+                          &quot;Use as What&apos;s Hot Advert&quot; to fill this
+                          automatically.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="ad-title"
+                          className="block text-xs font-medium text-[#DFDBD2] mb-1"
+                        >
+                          Headline / Advert Title *
+                        </label>
+                        <input
+                          id="ad-title"
+                          type="text"
+                          required
+                          minLength={SCHEMA_LIMITS.TITLE_MIN}
+                          maxLength={SCHEMA_LIMITS.TITLE_MAX}
+                          value={advertForm.title}
+                          onChange={(e) =>
+                            setAdvertForm((prev) => ({
+                              ...prev,
+                              title: e.target.value,
+                            }))
+                          }
+                          placeholder="What's Hot Now"
+                          className="w-full px-3 py-2 text-sm bg-[#2B2B2B] border border-white/15 rounded-md text-white placeholder-[#888] focus:border-[#E95420] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="ad-subtitle"
+                          className="block text-xs font-medium text-[#DFDBD2] mb-1"
+                        >
+                          Tagline / Advert Copy
+                        </label>
+                        <input
+                          id="ad-subtitle"
+                          type="text"
+                          maxLength={SCHEMA_LIMITS.SUBTITLE_MAX}
+                          value={advertForm.subtitle}
+                          onChange={(e) =>
+                            setAdvertForm((prev) => ({
+                              ...prev,
+                              subtitle: e.target.value,
+                            }))
+                          }
+                          placeholder="Watch the latest drop from The Keyboard Kowboyz"
+                          className="w-full px-3 py-2 text-sm bg-[#2B2B2B] border border-white/15 rounded-md text-white placeholder-[#888] focus:border-[#E95420] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="ad-poster"
+                          className="block text-xs font-medium text-[#DFDBD2] mb-1"
+                        >
+                          Poster Thumbnail URL (optional)
+                        </label>
+                        <input
+                          id="ad-poster"
+                          type="text"
+                          maxLength={SCHEMA_LIMITS.COVER_URL_MAX}
+                          value={advertForm.posterUrl}
+                          onChange={(e) =>
+                            setAdvertForm((prev) => ({
+                              ...prev,
+                              posterUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="https://..."
+                          className="w-full px-3 py-2 font-mono text-xs bg-[#2B2B2B] border border-white/15 rounded-md text-white placeholder-[#888] focus:border-[#E95420] focus:outline-none"
+                        />
+                        <div className="mt-2 grid grid-cols-4 gap-2">
+                          {LOCAL_ARTWORK_PRESETS.map((preset) => {
+                            const selected = advertForm.posterUrl === preset.url;
+                            return (
+                              <button
+                                key={preset.url}
+                                type="button"
+                                onClick={() =>
+                                  setAdvertForm((prev) => ({
+                                    ...prev,
+                                    posterUrl: preset.url,
+                                  }))
+                                }
+                                title={preset.label}
+                                className={`relative aspect-[16/10] rounded overflow-hidden border-2 transition-all cursor-pointer ${
+                                  selected
+                                    ? 'border-[#E95420]'
+                                    : 'border-white/10 opacity-70 hover:opacity-100'
+                                }`}
+                              >
+                                <img
+                                  src={preset.url}
+                                  alt={preset.label}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+                        <span className="text-[11px] font-mono text-[#AEA79F]">
+                          Live Banner:{' '}
+                          <span className="text-[#8AE234]">
+                            {heroAdvert
+                              ? 'Video Advert Active'
+                              : 'Looping Character Artwork'}
+                          </span>
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={isSavingAdvert}
+                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold bg-[#E95420] hover:bg-[#f16330] text-white rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Flame className="w-3.5 h-3.5" />
+                          <span>
+                            {isSavingAdvert
+                              ? 'Publishing...'
+                              : 'Publish Hero Advert'}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <section className="lg:col-span-6 flex flex-col bg-[#242424]">
+                    <div className="px-5 py-4 border-b border-black/40">
+                      <h2 className="text-sm font-bold text-white">
+                        Live Looping Advert Preview
+                      </h2>
+                      <p className="text-xs text-[#AEA79F]">
+                        Plays muted in a continuous loop on the hero banner
+                      </p>
+                    </div>
+
+                    <div className="p-5 space-y-4 flex-1">
+                      <div className="aspect-video w-full bg-black rounded-lg overflow-hidden border border-white/10">
+                        {advertForm.videoSource.trim() ? (
+                          advertForm.sourceType === 'mux' ? (
+                            <MuxPlayer
+                              playbackId={advertForm.videoSource.trim()}
+                              streamType="on-demand"
+                              autoPlay="muted"
+                              loop
+                              muted
+                              accentColor="#E95420"
+                              poster={advertForm.posterUrl.trim() || undefined}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                display: 'block',
+                                aspectRatio: '16 / 9',
+                              }}
+                            />
+                          ) : (
+                            <video
+                              key={advertForm.videoSource.trim()}
+                              src={advertForm.videoSource.trim()}
+                              poster={advertForm.posterUrl.trim() || undefined}
+                              autoPlay
+                              loop
+                              muted
+                              playsInline
+                              controls
+                              className="w-full h-full object-cover bg-black"
+                            />
+                          )
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 text-xs text-[#AEA79F] gap-2">
+                            <Flame className="w-7 h-7 text-[#E95420]/80" />
+                            <span>
+                              No video advert selected yet. The hero banner is
+                              currently displaying the animated looping
+                              character scene.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick-Pick from Batch Uploaded Videos */}
+                      {adminBatchUploads.filter((u) => u.category === 'video')
+                        .length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[#DFDBD2]">
+                            Pick from Batch Uploads (
+                            {
+                              adminBatchUploads.filter(
+                                (u) => u.category === 'video'
+                              ).length
+                            }
+                            )
+                          </div>
+                          <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                            {adminBatchUploads
+                              .filter((u) => u.category === 'video')
+                              .map((up) => (
+                                <div
+                                  key={up.id}
+                                  className="flex items-center justify-between gap-3 p-2.5 bg-[#1E1E1E] border border-white/10 rounded-md"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-white truncate">
+                                      {up.fileName}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-[#AEA79F] truncate">
+                                      {formatFileSize(up.sizeBytes)}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAdvertForm((prev) => ({
+                                        ...prev,
+                                        sourceType: 'url',
+                                        videoSource: up.downloadUrl,
+                                        title:
+                                          prev.title ||
+                                          up.fileName.replace(/\.[^.]+$/, ''),
+                                      }));
+                                      setAdvertNotice(
+                                        `Loaded "${up.fileName}" — click Publish Hero Advert to go live.`
+                                      );
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-semibold bg-[#3D3D3D] hover:bg-[#E95420] text-white rounded transition-colors shrink-0 cursor-pointer"
+                                  >
+                                    Use Video
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quick-Pick from /contentItems Video Drops */}
+                      {videoDrops.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[#DFDBD2]">
+                            Or pick from /contentItems videos (
+                            {videoDrops.length})
+                          </div>
+                          <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                            {videoDrops.map((drop) => (
+                              <div
+                                key={drop.id}
+                                className="flex items-center justify-between gap-3 p-2.5 bg-[#1E1E1E] border border-white/10 rounded-md"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-white truncate">
+                                    {drop.title}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-[#AEA79F] truncate">
+                                    {drop.mediaUrl}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePromoteVideoDropToAdvert(drop)
+                                  }
+                                  className="px-2.5 py-1 text-[11px] font-semibold bg-[#3D3D3D] hover:bg-[#E95420] text-white rounded transition-colors shrink-0 cursor-pointer"
+                                >
+                                  Use Clip
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              ) : dockSection === 'uploads' ? (
+                /* Batch Multi-File Uploads via Firebase Storage */
+                <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-black/50">
+                  <section className="lg:col-span-6 p-5 sm:p-6 bg-[#1E1E1E] space-y-4">
+                    <div>
+                      <h2 className="text-base font-bold text-white">
+                        Batch Multi-File Upload
+                      </h2>
+                      <p className="text-xs text-[#AEA79F] mt-0.5">
+                        Upload multiple videos, audio files, images, or PDFs at
+                        once to Firebase Storage, then apply any URL to a
+                        content drop or Quickstart slot.
+                      </p>
+                    </div>
+                    <MultiFileUploader
+                      user={user}
+                      theme="ubuntu"
+                      onUploaded={(doc) =>
+                        appendLog(`[OK] Uploaded ${doc.fileName} (${formatFileSize(doc.sizeBytes)})`)
+                      }
+                    />
+                  </section>
+
+                  <section className="lg:col-span-6 flex flex-col bg-[#242424]">
+                    <div className="px-5 py-4 border-b border-black/40 flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-bold text-white">
+                          Uploaded Assets (/userUploads) ({adminBatchUploads.length})
+                        </h2>
+                        <p className="text-xs text-[#AEA79F]">
+                          Click to copy or load directly into your content editor
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex-1 divide-y divide-white/10 max-h-[520px] overflow-y-auto">
+                      {adminBatchUploads.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-[#AEA79F]">
+                          No batch files uploaded yet. Drop files on the left to begin.
+                        </div>
+                      ) : (
+                        adminBatchUploads.map((up) => (
+                          <div
+                            key={up.id}
+                            className="p-4 flex flex-col gap-2.5 bg-[#1E1E1E]/60"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">
+                                  {up.fileName}
+                                </div>
+                                <div className="text-[11px] font-mono text-[#AEA79F] mt-0.5">
+                                  {up.category} · {formatFileSize(up.sizeBytes)} ·{' '}
+                                  {up.visibility}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void deleteUserUpload(up).then(() =>
+                                    appendLog(`[OK] Deleted upload ${up.fileName}`)
+                                  );
+                                }}
+                                aria-label="Delete uploaded file"
+                                className="p-1 text-[#AEA79F] hover:text-red-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard
+                                    .writeText(up.downloadUrl)
+                                    .then(() => {
+                                      setCopiedUploadId(up.id);
+                                      window.setTimeout(
+                                        () => setCopiedUploadId(null),
+                                        1800
+                                      );
+                                    });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-[#3D3D3D] hover:bg-[#4E4E4E] text-white rounded cursor-pointer"
+                              >
+                                {copiedUploadId === up.id ? (
+                                  <Check className="w-3 h-3 text-[#8AE234]" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>Copy URL</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    mediaUrl: up.downloadUrl,
+                                  }));
+                                  setDockSection('all');
+                                  appendLog(
+                                    `Loaded ${up.fileName} as Media URL in content editor`
+                                  );
+                                }}
+                                className="px-2.5 py-1 text-[11px] font-semibold bg-[#E95420]/20 border border-[#E95420]/50 text-[#FFB39A] hover:bg-[#E95420] hover:text-white rounded cursor-pointer"
+                              >
+                                Use as Media URL
+                              </button>
+                              {up.category === 'image' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      coverUrl: up.downloadUrl,
+                                    }));
+                                    setDockSection('all');
+                                    appendLog(
+                                      `Loaded ${up.fileName} as Cover URL in content editor`
+                                    );
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-semibold bg-[#77216F]/40 border border-[#C772BC]/40 text-[#F5D0F1] hover:bg-[#77216F] rounded cursor-pointer"
+                                >
+                                  Use as Cover URL
+                                </button>
+                              )}
+                              {up.category === 'video' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAdvertForm((prev) => ({
+                                        ...prev,
+                                        sourceType: 'url',
+                                        videoSource: up.downloadUrl,
+                                        title:
+                                          prev.title ||
+                                          up.fileName.replace(/\.[^.]+$/, ''),
+                                      }));
+                                      setAdvertNotice(
+                                        `Loaded "${up.fileName}" into What's Hot Advert. Click "Publish Hero Advert" to go live.`
+                                      );
+                                      setDockSection('advert');
+                                      appendLog(
+                                        `Staged ${up.fileName} for What's Hot Now hero advert`
+                                      );
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-semibold bg-[#FF3B9A]/25 border border-[#FF3B9A]/50 text-[#FFB8DC] hover:bg-[#FF3B9A] hover:text-white rounded cursor-pointer"
+                                  >
+                                    Use as What&apos;s Hot Advert
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStreamForm((prev) => ({
+                                        ...prev,
+                                        sourceType: 'url',
+                                        videoSource: up.downloadUrl,
+                                        title:
+                                          prev.title ||
+                                          up.fileName.replace(/\.[^.]+$/, ''),
+                                      }));
+                                      setStreamNotice(
+                                        `Loaded "${up.fileName}" into Quickstart editor. Click "Replace Quickstart Video" to publish live.`
+                                      );
+                                      setDockSection('quickstart');
+                                      appendLog(
+                                        `Staged ${up.fileName} for Quickstart video slot`
+                                      );
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-semibold bg-[#2CE6FF]/20 border border-[#2CE6FF]/50 text-[#B8F5FF] hover:bg-[#2CE6FF] hover:text-[#09090F] rounded cursor-pointer"
+                                  >
+                                    Use as Quickstart Video
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                </div>
+              ) : dockSection === 'security' ? (
+                <AdminSecurityPanel
+                  user={user}
+                  staffProfile={staffProfile}
+                  onRefreshAccess={onRefreshAccess}
+                  onLog={appendLog}
+                />
               ) : dockSection === 'terminal' ? (
                 /* Pure Ubuntu Bash Terminal View */
                 <div className="bg-[#300A24] p-6 min-h-[520px] font-mono text-xs space-y-2">
